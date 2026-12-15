@@ -249,3 +249,50 @@ fn shared_strings_are_reused() {
     // uniqueCount should be 1
     assert!(xml.contains("uniqueCount=\"1\"") || xml.matches(">same<").count() == 1);
 }
+
+#[test]
+fn cells_and_rows_inserted_in_ascending_order() {
+    fn set(cell: &str) -> EditOp {
+        EditOp::SetCell {
+            sheet: "S".into(),
+            cell: cell.into(),
+            value: Some(serde_json::json!(1)),
+            formula: None,
+        }
+    }
+    let mut wb = Xlsx::from_rows("S", &[vec!["x"]]).unwrap();
+    // Columns: C before B; AA (27) before Z (26) must still end up Z, AA.
+    // Rows: 10 before 2 before 5 must end up 2, 5, 10 (numeric, not lexical).
+    apply(
+        &mut wb,
+        vec![
+            set("C1"),
+            set("B1"),
+            set("AA1"),
+            set("Z1"),
+            set("A10"),
+            set("A2"),
+            set("A5"),
+        ],
+    );
+    let xml = String::from_utf8_lossy(wb.package().part("xl/worksheets/sheet1.xml").unwrap())
+        .into_owned();
+    let pos = |needle: &str| {
+        xml.find(needle)
+            .unwrap_or_else(|| panic!("{needle} not found in {xml}"))
+    };
+    let in_order = |needles: &[&str]| needles.windows(2).all(|w| pos(w[0]) < pos(w[1]));
+    assert!(
+        in_order(&["r=\"A1\"", "r=\"B1\"", "r=\"C1\"", "r=\"Z1\"", "r=\"AA1\""]),
+        "cells out of order: {xml}"
+    );
+    assert!(
+        in_order(&[
+            "<row r=\"1\"",
+            "<row r=\"2\"",
+            "<row r=\"5\"",
+            "<row r=\"10\""
+        ]),
+        "rows out of order: {xml}"
+    );
+}

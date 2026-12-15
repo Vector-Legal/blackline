@@ -274,7 +274,7 @@ fn set_one_cell(
     value: &CellValue,
     strings: &mut Vec<String>,
 ) -> Result<(), XlsxError> {
-    let (row_n, _) = parse_cell_ref(cell)?;
+    let (row_n, col_n) = parse_cell_ref(cell)?;
     let sheets = list_sheets(pkg)?;
     let info = sheet_by_name_or_index(&sheets, sheet)?.clone();
     let mut doc = pkg.part_xml(&info.part)?;
@@ -283,23 +283,21 @@ fn set_one_cell(
         .find_child_mut("sheetData")
         .ok_or_else(|| XlsxError::invalid("no sheetData"))?;
 
-    // Find or create the row.
-    let mut row_i = None;
-    for (i, child) in sheet_data.children().iter().enumerate() {
-        if child.is_element_with_local_name("row")
-            && child.get_attr("r") == Some(&row_n.to_string())
-        {
-            row_i = Some(i);
-            break;
+    // Find or create the row, keeping rows in ascending `r` order.
+    let row_pos = sheet_data
+        .children()
+        .iter()
+        .position(|c| c.is_element_with_local_name("row") && row_number(c) >= Some(row_n));
+    let row_i = match row_pos {
+        Some(i) if row_number(&sheet_data.children()[i]) == Some(row_n) => i,
+        found => {
+            let new_row = XmlNode::element("row").with_attr("r", row_n.to_string());
+            let at = found.unwrap_or(sheet_data.children().len());
+            sheet_data.children_mut().insert(at, new_row);
+            at
         }
-    }
-    if row_i.is_none() {
-        sheet_data
-            .children_mut()
-            .push(XmlNode::element("row").with_attr("r", row_n.to_string()));
-        row_i = Some(sheet_data.children().len() - 1);
-    }
-    let row = &mut sheet_data.children_mut()[row_i.unwrap()];
+    };
+    let row = &mut sheet_data.children_mut()[row_i];
     let encoded = encode_cell(cell, value, strings);
     if let Some(existing) = row
         .children_mut()
@@ -308,10 +306,26 @@ fn set_one_cell(
     {
         *existing = encoded;
     } else {
-        row.children_mut().push(encoded);
+        // Keep cells in ascending column order (numeric, so `Z` < `AA`).
+        let at = row
+            .children()
+            .iter()
+            .position(|c| {
+                c.is_element_with_local_name("c")
+                    && c.get_attr("r")
+                        .and_then(|r| parse_cell_ref(r).ok())
+                        .is_some_and(|(_, col)| col > col_n)
+            })
+            .unwrap_or(row.children().len());
+        row.children_mut().insert(at, encoded);
     }
     pkg.set_part_xml(&info.part, &doc);
     Ok(())
+}
+
+/// The numeric `r` attribute of a `<row>`, if present and valid.
+fn row_number(row: &XmlNode) -> Option<usize> {
+    row.get_attr("r").and_then(|r| r.parse().ok())
 }
 
 fn shift_rows(pkg: &mut Package, sheet: &str, at: usize, delta: isize) -> Result<(), XlsxError> {
