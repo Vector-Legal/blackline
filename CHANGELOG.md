@@ -8,6 +8,13 @@ Versioning follows [SemVer](https://semver.org) as described in
 
 ## [Unreleased]
 
+### Fixed
+
+- XLSX `set_cell` / `set_range` now insert new rows and cells in
+  ascending row and column order (columns compared numerically, so `Z`
+  precedes `AA`). Previously they were appended, producing out-of-order
+  `<row>` / `<c>` elements that Excel reports as a corrupt workbook.
+
 ### Changed
 
 - README documents `bl ai` as a completely local LLM for redlining
